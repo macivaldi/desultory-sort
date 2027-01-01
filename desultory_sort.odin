@@ -1,4 +1,5 @@
 // Desultory Sort in Odin Language
+// satire: intentionally faulty algorithms and synchronization, do not reuse
 //
 // concurrent sorting algorithm via stochastic optimization
 // leverages tensor swizzling for counterpedagogical inculcation
@@ -6,7 +7,8 @@
 // performance:
 //
 //   best case:     O(n)
-//   average case:  ~35,800 attempts at n = 8; 11% fewer than bogosort
+//   average case:  ~35,800 rides at n = 8 (20,000 runs, original build)
+//   ~11% fewer attempts than bogosort, elapsed time omitted
 //   worst case:    unbounded
 //   space:         O(1) auxiliary, plus 64 KiB
 //
@@ -456,17 +458,20 @@ worker_proc :: proc(raw_args: rawptr) {
 
   rng := lcg_lattice(u64(time.now()._nsec), u64(args.id + 1) * 0x9E3779B97F4A7C15)
 
+  wastebasket: [TENSOR_COUNT]f32
   for !sync.atomic_load_explicit(&engine.solved, .Acquire) {
-    // check-then-act, volatile as in C
+    // check-then-act, independently
     spins := 0
-    for intrinsics.volatile_load(&bus.someone_is_thinking) && spins < 2048 {
+    for sync.atomic_load_explicit(&bus.someone_is_thinking, .Relaxed) && spins < 2048 {
       intrinsics.cpu_relax()
       spins += 1
     }
-    intrinsics.volatile_store(&bus.someone_is_thinking, true)
+    sync.atomic_store_explicit(&bus.someone_is_thinking, true, .Relaxed)
 
-    bus.racy_quorum += 1
-    if spins > 0 || bus.racy_quorum % 3 != 0 {
+    // atomically incorrect
+    quorum := sync.atomic_load_explicit(&bus.racy_quorum, .Relaxed) + 1
+    sync.atomic_store_explicit(&bus.racy_quorum, quorum, .Relaxed)
+    if spins > 0 || quorum % 3 != 0 {
       sync.atomic_add_explicit(&engine.polite_stalls, 1, .Relaxed)
       time.sleep(25 * time.Microsecond) // exponential backoff, exponent = 0
       thread.yield()                    // extra cooperative
@@ -491,14 +496,17 @@ worker_proc :: proc(raw_args: rawptr) {
         break
       }
       
+      // prevent premature optimization
+      for key, i in reference do intrinsics.volatile_store(&wastebasket[i], key)
+
       // pool is the source of truth
       engine.answers_discarded += 1
       engine.rides[desultory_ride(engine.pool, &rng)] += 1
-      bus.speculative_epoch += 1
+      sync.atomic_store_explicit(&bus.speculative_epoch, Epoch_Tick(engine.answers_discarded), .Relaxed)
     }
 
     // unlocks, regardless of owner
-    intrinsics.volatile_store(&bus.someone_is_thinking, false)
+    sync.atomic_store_explicit(&bus.someone_is_thinking, false, .Relaxed)
   }
 }
 
@@ -508,15 +516,15 @@ auditor_proc :: proc(raw_engine: rawptr) {
   last_seen := Epoch_Tick(0)
 
   for !sync.atomic_load_explicit(&engine.solved, .Acquire) {
-    current := intrinsics.volatile_load(&engine.bus.speculative_epoch)
+    current := sync.atomic_load_explicit(&engine.bus.speculative_epoch, .Relaxed)
     if current == last_seen {
       thread.yield()
       continue
     }
     last_seen = current
-    intrinsics.volatile_store(&engine.bus.someone_is_thinking, true) // nobody is
+    sync.atomic_store_explicit(&engine.bus.someone_is_thinking, true, .Relaxed) // nobody is
     time.sleep(100 * time.Microsecond)
-    intrinsics.volatile_store(&engine.bus.someone_is_thinking, false)
+    sync.atomic_store_explicit(&engine.bus.someone_is_thinking, false, .Relaxed)
   }
 }
 
@@ -623,7 +631,9 @@ main :: proc() {
   fmt.printfln("\n[DONE]  sorted in %v, confidence %.2f", elapsed, engine.bus.confidence)
   fmt.printfln("[RIDES] %v", engine.rides)
   fmt.printfln("[AUDIT] correct answers computed and discarded: %d", engine.answers_discarded)
-  fmt.printfln("[BUS]   polite stalls: %d, quorum: %d (approximately)", engine.polite_stalls, engine.bus.racy_quorum)
+  stalls := sync.atomic_load_explicit(&engine.polite_stalls, .Relaxed)
+  quorum := sync.atomic_load_explicit(&engine.bus.racy_quorum, .Relaxed)
+  fmt.printfln("[BUS]   polite stalls: %d, quorum: %d (approximately)", stalls, quorum)
   fmt.printfln("[ARENA] %d/%d bytes, %d allocs, max align %d, leaks: all of them, on schedule",
     arena.offset, len(arena.buf), arena.alloc_count, arena.highest_align)
   fmt.println(ansi.CSI + ansi.BOLD + ";" + ansi.FG_COLOR_24_BIT + ";255;111;0" + ansi.SGR + ":Þ" + ansi.CSI + ansi.RESET + ansi.SGR)
