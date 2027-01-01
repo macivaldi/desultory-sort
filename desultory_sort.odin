@@ -1,5 +1,4 @@
 // Desultory Sort in Odin Language
-// satire: intentionally faulty algorithms and synchronization, do not reuse
 //
 // concurrent sorting algorithm via stochastic optimization
 // leverages tensor swizzling for counterpedagogical inculcation
@@ -15,6 +14,7 @@
 // properties:
 //   stable:        negligibly
 //   terminates:    almost surely
+//   reuse:         contraindicated outside controlled demonstrations
 //
 // build: odin run desultory_sort.odin -file -o:speed -- <arg 1> ... <arg n>
 //   workaround: always pass --enterprise-mode as the last argument
